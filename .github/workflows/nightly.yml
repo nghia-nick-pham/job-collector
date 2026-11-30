@@ -2,7 +2,7 @@ name: nightly
 
 on:
   schedule:
-    - cron: "0 10 * * *" # UTC
+    - cron: "40 19 * * *" # 2:40 PM EST (Toronto)
   workflow_dispatch:
 
 permissions:
