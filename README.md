@@ -6,7 +6,7 @@ A nightly pipeline that gathers Canadian software and data engineering jobs, fil
 collect -> dedupe -> filter -> score with claude -p -> email digest
 ```
 
-- **Collect:** unread LinkedIn and Indeed job-alert emails from your Gmail inbox, plus the Adzuna API (Canada).
+- **Collect:** unread LinkedIn and Indeed job-alert emails from your Gmail inbox, plus the Adzuna API (Canada), plus one Google X-ray search for postings on company ATS boards (Workday, SmartRecruiters, Greenhouse, Lever, Ashby), run through [SerpApi](https://serpapi.com).
 - **Dedupe:** postings already in `data/jobs.db` are skipped.
 - **Filter:** rules in `config.yaml` drop postings before they reach Claude, which saves your usage limits.
 - **Score:** the Claude Code CLI (`claude -p`) gives each posting a score from 0 to 100, with reasons and red flags. It uses your Claude Pro login, not an API key.
@@ -20,6 +20,7 @@ The build plan this project started from is in [doc/build_guide.md](doc/build_gu
 - [Claude Code](https://claude.com/claude-code), logged in with your Pro subscription (`claude` must be on your PATH)
 - A Gmail account with 2-Step Verification and an [app password](https://myaccount.google.com/apppasswords)
 - Adzuna API keys (free at developer.adzuna.com)
+- A SerpApi key for the Google X-ray search (the free plan at serpapi.com gives 250 searches a month). Optional: remove the `xray` section from `config.yaml` to turn that source off.
 
 > **Never set `ANTHROPIC_API_KEY`**, whether in your shell, in `.env` or in CI. An API key takes priority over your subscription login, and scoring would then be billed to the API.
 
@@ -43,6 +44,7 @@ GMAIL_USER=you@gmail.com
 GMAIL_APP_PASSWORD=abcdabcdabcdabcd
 ADZUNA_APP_ID=...
 ADZUNA_APP_KEY=...
+SERPAPI_API_KEY=...
 CLAUDE_CODE_OAUTH_TOKEN=...
 ```
 
@@ -51,6 +53,7 @@ CLAUDE_CODE_OAUTH_TOKEN=...
 | `GMAIL_USER` | Gmail address: reading alerts (IMAP) and sending the digest (SMTP). The digest is sent to this address. |
 | `GMAIL_APP_PASSWORD` | Gmail app password |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Adzuna API |
+| `SERPAPI_API_KEY` | SerpApi, for the Google X-ray search |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Needed only on GitHub Actions. Local runs use the `claude` CLI's own login. |
 
 Values set in your shell environment override the ones in `.env`.
@@ -103,6 +106,9 @@ A full run prints a summary like `42 collected, 12 new, 8 to score`. It exits wi
 | `adzuna.max_days_old` | Only Adzuna postings at most this many days old |
 | `adzuna.max_pages` | Pages per query (50 results per page) |
 | `email.max_age_days` | Ignore unread alerts older than this |
+| `xray.query` | Your Google X-ray search: a raw query string, or a Google search URL pasted from the browser (its `q=` and `tbs=` are used). Remove the `xray` section to turn this source off. |
+| `xray.recency` | Google time filter (`qdr:d` day, `qdr:w` week, `qdr:m` month) when the query has no `tbs=` of its own |
+| `xray.results` | How many top results to fetch (1 to 100). Google returns 10 per page and each page is one SerpApi search, so 20 is at most 2 searches per run. Paging stops early when Google has fewer results. |
 | `include_any` | Keep a posting only if its title or description has at least one of these terms |
 | `exclude_title_any` | Drop a posting if its **title** has one of these terms (for example "director" or "intern") |
 | `exclude_any` | Drop a posting if its title or description has one of these terms (for example "security clearance") |
@@ -116,6 +122,8 @@ A full run prints a summary like `42 collected, 12 new, 8 to score`. It exits wi
 
 Filter terms match whole words, ignore case, and also match a plural "s" ("engineer" matches "Engineers"). An empty or missing list filters nothing.
 
+**Google X-ray:** edit `xray.query` by hand. Build and test the search in your browser, then paste the URL. Only results that link to a posting on a recognized ATS are kept, and the digest's health line counts the rest. If that count is high, your `site:` terms point at a site the parser does not know yet (see `src/jobcollector/sources/ats_urls.py`). X-ray postings have no location, so `locations_ok` cannot drop them and Claude judges the location from the snippet. Budget: at most 2 searches a night, about 60 a month, within the free plan's 250. Autocorrect is turned off (`nfpr=1`): otherwise Google may "correct" the query, drop its `site:` terms and return job boards instead of ATS postings.
+
 A bad value, such as a missing rubric or a batch size of 0, stops the run with an error before any work starts.
 
 **Tuning:** run `--dry-run` and read the "Dropped" list to see why postings were filtered out. If the scores look wrong, edit `profile.md` and the `rubric`. Expect a few rounds of changes before the top results look right.
@@ -125,11 +133,11 @@ A bad value, such as a missing rubric or a batch size of 0, stops the run with a
 `.github/workflows/nightly.yml` runs the full pipeline every day at 10:00 UTC (5 a.m. Eastern in winter). You can also start it by hand from the **Actions** tab with **Run workflow**. Use a **private** repository, because the workflow commits your job database to it.
 
 1. On your machine, run `claude setup-token` and copy the token. It lasts about a year, so set a reminder to renew it.
-2. In the repo, go to **Settings → Secrets and variables → Actions** and add these five secrets: `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`. Do not add `ANTHROPIC_API_KEY`.
+2. In the repo, go to **Settings → Secrets and variables → Actions** and add these six secrets: `CLAUDE_CODE_OAUTH_TOKEN`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `SERPAPI_API_KEY`. Do not add `ANTHROPIC_API_KEY`.
 
 Each run:
 
-1. checks that all five secrets are set;
+1. checks that all six secrets are set;
 2. runs a short Claude smoke test, so an expired token or a used-up limit stops the run with a clear error;
 3. runs the pipeline;
 4. commits `data/jobs.db` back to the repo if it changed. This happens even if the pipeline failed, because alerts may already be marked as read and only the database records that.
@@ -161,6 +169,8 @@ The health section at the bottom of each digest shows what went wrong, and the s
 | An email source shows "with no readable postings" | LinkedIn or Indeed changed their email layout. Save the email as a fixture and update its parser in `src/jobcollector/sources/email_alerts.py`. |
 | Gmail login fails | Check `GMAIL_USER` and the app password, and that 2-Step Verification is on. |
 | Adzuna shows "N queries failed" | Check the Adzuna keys, or try again later. |
+| Google X-ray shows "SerpApi request failed" | The message after the status says why, for example an invalid key or no searches left this month. Check `SERPAPI_API_KEY` and your account at serpapi.com. Anything else: try again later. |
+| Google X-ray shows "KeyError: 'SERPAPI_API_KEY'" | Add the key to `.env` (or the repo secrets), or remove the `xray` section from `config.yaml`. |
 | No email arrives | Check the exit code and log output. The run may have failed before sending, or the email went to spam. |
 
 ## Development
