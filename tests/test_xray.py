@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+from datetime import date
 from typing import Any
 from urllib.error import HTTPError, URLError
 
@@ -198,3 +199,18 @@ def test_bad_json_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_long_query_warns(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     run(monkeypatch, NO_RESULTS, XrayQuery(" ".join(["word"] * 33), "", 20))
     assert "over 32 words" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("3 days ago", "2026-11-28"),
+        ("1 week ago", "2026-11-24"),
+        ("5 hours ago", "2026-12-01"),
+        ("Nov 25, 2026", "2026-11-25"),
+        ("", None),
+        ("yesterday-ish", None),
+    ],
+)
+def test_posted_date(text: str, expected: str | None) -> None:
+    assert xray.posted_date(text, date(2026, 12, 1)) == expected

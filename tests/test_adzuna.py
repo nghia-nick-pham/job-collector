@@ -15,6 +15,7 @@ RESULT = {
     "location": {"display_name": "Toronto, Ontario"},
     "description": "Build  pipelines, p < 5",
     "redirect_url": "https://www.adzuna.ca/land/ad/4912345678?se=x&utm_source=id",
+    "created": "2026-11-28T12:34:56Z",
 }
 
 
@@ -54,6 +55,7 @@ def test_parses_posting(monkeypatch: pytest.MonkeyPatch) -> None:
             "https://www.adzuna.ca/details/4912345678",
             "4912345678",
             "Build pipelines, p < 5",
+            posted="2026-11-28",
         )
     ]
 
@@ -102,3 +104,8 @@ def test_all_failed_raises_without_leaking_key(
         run(monkeypatch, fail)
     assert "401" in caplog.text
     assert "the-key" not in caplog.text + str(error.value)
+
+
+def test_bad_created_date_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs, _ = run(monkeypatch, {"results": [{**RESULT, "created": "soon"}]})
+    assert jobs[0].posted is None

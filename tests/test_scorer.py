@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from datetime import date
 from typing import Any
 
 import pytest
@@ -84,7 +85,7 @@ def test_no_jobs_makes_no_call(monkeypatch: pytest.MonkeyPatch) -> None:
 BAD_ANSWERS = [
     pytest.param({"results": [result(1), result(2, score=101)]}, id="score too high"),
     pytest.param({"results": [result(1), result(2, score=-1)]}, id="score too low"),
-    pytest.param({"results": [result(1), result(2, stack_match=41)]}, id="stack too high"),
+    pytest.param({"results": [result(1), result(2, stack_match=101)]}, id="stack too high"),
     pytest.param({"results": [result(1), result(2, reasons="x")]}, id="wrong type"),
     pytest.param({"results": [result(1), result(2, extra=1)]}, id="extra field"),
     pytest.param({"results": [result(1), {"job_id": 2}]}, id="missing field"),
@@ -140,8 +141,14 @@ def test_validation_log_omits_model_text(
 
 
 def test_prompt_contains_profile_rubric_and_jobs_as_json() -> None:
-    prompt = build_prompt([job(7, title="Développeur")], "MY PROFILE", "MY RUBRIC")
+    prompt = build_prompt(
+        [job(7, title="Développeur", posted="2026-11-28")],
+        "MY PROFILE",
+        "MY RUBRIC",
+        date(2026, 12, 1),
+    )
     assert "MY PROFILE" in prompt and "MY RUBRIC" in prompt
+    assert "Today: 2026-12-01" in prompt
     block = re.search(r"<jobs>\n(.*)\n</jobs>", prompt)
     assert block is not None
     assert json.loads(block[1]) == [
@@ -150,6 +157,7 @@ def test_prompt_contains_profile_rubric_and_jobs_as_json() -> None:
             "title": "Développeur",
             "company": "Acme",
             "location": "Toronto",
+            "posted": "2026-11-28",
             "description": "",
         }
     ]

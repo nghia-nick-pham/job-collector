@@ -8,9 +8,10 @@ import email
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from email import policy
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from urllib.parse import parse_qs, urlsplit
 
 from jobcollector.models import Job
@@ -37,7 +38,16 @@ def parse_email(raw: bytes) -> list[Job]:
     jobs = parser(_plain_text(message))
     if not jobs:
         logger.warning("No postings found in an alert from %s", sender)
-    return jobs
+    # Alerts go out within about a day of the posting, so their date stands in for it.
+    sent = _sent_date(message)
+    return [replace(job, posted=sent) for job in jobs]
+
+
+def _sent_date(message: EmailMessage) -> str | None:
+    try:
+        return parsedate_to_datetime(str(message["Date"])).date().isoformat()
+    except (TypeError, ValueError):
+        return None
 
 
 def sender_of(raw: bytes) -> str:

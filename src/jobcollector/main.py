@@ -11,6 +11,7 @@ from typing import Any
 
 from jobcollector import digest, filters, mailbox, scorer
 from jobcollector.models import Job, ScoringHealth, SourceHealth
+from jobcollector.scorer import JobScore
 from jobcollector.settings import load_config, load_env
 from jobcollector.sources import adzuna, email_alerts, xray, xray_config
 from jobcollector.store import Store, open_store
@@ -50,7 +51,11 @@ def main(argv: Sequence[str] | None = None, root: Path = Path(".")) -> int:
         # Includes jobs left unscored by earlier runs.
         kept, dropped = filters.apply(store.unscored(), rules)
         print(f"{len(collected.jobs)} collected, {len(new)} new, {len(kept)} to score")
-        to_score = kept[: args.limit]
+        rescored: list[Job] = []
+        if args.rescore:
+            rescored, _ = filters.apply(store.scored_jobs(args.rescore), rules)
+            print(f"{len(rescored)} already-scored postings to score again")
+        to_score = kept[: args.limit] + rescored
         if args.dry_run:
             _print_dry_run(to_score, dropped)
         else:
@@ -63,7 +68,7 @@ def main(argv: Sequence[str] | None = None, root: Path = Path(".")) -> int:
             print(f"{scoring.scored} of {scoring.requested} scored")
         if args.preview or not args.dry_run:
             message = digest.build(
-                store.unemailed(), collected.sources, scoring, digest_settings
+                _pending(store, rescored), collected.sources, scoring, digest_settings
             )
             if args.preview:
                 _write_preview(root / "digest.html", message)
@@ -93,7 +98,30 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         metavar="N",
         help="score at most N postings, newest first (default: all)",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--rescore",
+        type=_limit,
+        metavar="N",
+        help="also score the N newest already-scored postings again, for example after"
+        " changing the rubric (needs --preview)",
+    )
+    args = parser.parse_args(argv)
+    if args.rescore and not args.preview:
+        parser.error("--rescore needs --preview, so emailed postings are not sent again")
+    return args
+
+
+def _pending(store: Store, rescored: Sequence[Job]) -> list[tuple[Job, JobScore]]:
+    """Return the postings to put in the digest, including any scored again."""
+    pending = store.unemailed()
+    seen = {job.job_id for job, _ in pending}
+    scores = store.scores()
+    pending += [
+        (job, scores[job.job_id])
+        for job in rescored
+        if job.job_id not in seen and job.job_id in scores
+    ]
+    return pending
 
 
 def _limit(text: str) -> int:

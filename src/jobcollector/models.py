@@ -20,6 +20,7 @@ class Job:
     external_id: str | None = None
     description: str = ""
     job_id: int | None = None  # set by store.py once saved
+    posted: str | None = None  # ISO date the posting went up, if the source says
 
 
 @dataclass(frozen=True)

@@ -88,6 +88,7 @@ Always run from the repo root, because the paths to `.env`, `config.yaml`, `prof
 | `... --dry-run --preview` | Same, and also writes `digest.html` so you can open it in a browser. Changes nothing else. |
 | `... --preview` | Full run, including scoring and database writes, but writes `digest.html` instead of sending the email. |
 | `... --limit N` | Scores at most N postings (newest first). Use it with any of the commands above to protect your usage limits. |
+| `... --preview --rescore N` | Also scores the N newest already-scored postings again, for example after you change the `rubric` or `profile.md`. Needs `--preview`, so postings already emailed are not sent again. `--limit 0 --rescore N` scores only those. |
 | `.venv\Scripts\python -m jobcollector.main` | **Full run:** marks the parsed alerts as read in Gmail, scores with Claude, sends the digest and updates `data/jobs.db`. |
 
 Start with `--dry-run --preview`, then try a small real run, such as `--preview --limit 10`.

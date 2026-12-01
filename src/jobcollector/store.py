@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     location TEXT NOT NULL,
     url TEXT NOT NULL,
     description TEXT NOT NULL,
+    posted TEXT,
     first_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (source, external_id)
 );
@@ -40,10 +41,21 @@ CREATE TABLE IF NOT EXISTS emailed (
 """
 
 
+# In Job's field order; postings without a date fall back to the day first seen.
+_JOB_COLUMNS = (
+    "source, title, company, location, url, external_id, description, id,"
+    " COALESCE(posted, date(first_seen))"
+)
+
+
 class Store:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._db = connection
         self._db.executescript(_SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(jobs)")}
+        if "posted" not in columns:  # databases made before the column existed
+            self._db.execute("ALTER TABLE jobs ADD COLUMN posted TEXT")
+            self._db.commit()
 
     def add_new(self, jobs: Iterable[Job]) -> list[Job]:
         """Save the jobs not seen before, in one transaction, and return them."""
@@ -53,8 +65,17 @@ class Store:
     def unscored(self) -> list[Job]:
         """Return saved jobs without a score, newest first."""
         rows = self._db.execute(
-            "SELECT source, title, company, location, url, external_id, description, id"
+            "SELECT " + _JOB_COLUMNS +
             " FROM jobs WHERE id NOT IN (SELECT job_id FROM scores) ORDER BY id DESC"
+        )
+        return [Job(*row) for row in rows]
+
+    def scored_jobs(self, limit: int) -> list[Job]:
+        """Return up to `limit` jobs that already have a score, newest first."""
+        rows = self._db.execute(
+            "SELECT " + _JOB_COLUMNS + " FROM jobs WHERE id IN (SELECT job_id FROM scores)"
+            " ORDER BY id DESC LIMIT ?",
+            (limit,),
         )
         return [Job(*row) for row in rows]
 
@@ -97,7 +118,7 @@ class Store:
     def unemailed(self) -> list[tuple[Job, JobScore]]:
         """Return scored jobs not emailed yet."""
         rows = self._db.execute(
-            "SELECT source, title, company, location, url, external_id, description, id"
+            "SELECT " + _JOB_COLUMNS +
             " FROM jobs WHERE id IN (SELECT job_id FROM scores)"
             " AND id NOT IN (SELECT job_id FROM emailed) ORDER BY id DESC"
         )
@@ -123,7 +144,7 @@ class Store:
                 return False
         self._db.execute(
             "INSERT INTO jobs (source, external_id, fingerprint, title, company,"
-            " location, url, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " location, url, description, posted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job.source,
                 job.external_id,
@@ -133,6 +154,7 @@ class Store:
                 job.location,
                 job.url,
                 job.description,
+                job.posted,
             ),
         )
         return True

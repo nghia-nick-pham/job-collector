@@ -5,6 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Sequence
+from datetime import date
 from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -103,7 +104,16 @@ def _parse(result: dict[str, Any]) -> Job | None:
         url=f"https://www.adzuna.ca/details/{posting_id}",
         external_id=posting_id,
         description=description,
+        posted=_posted(result.get("created")),
     )
+
+
+def _posted(created: Any) -> str | None:
+    """Return the date part of Adzuna's "2026-11-28T12:34:56Z", if valid."""
+    try:
+        return date.fromisoformat(str(created)[:10]).isoformat()
+    except ValueError:
+        return None
 
 
 def _clean(text: str) -> str:

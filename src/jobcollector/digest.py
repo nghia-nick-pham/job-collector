@@ -167,7 +167,7 @@ def _card(job: Job, score: JobScore, color: str) -> str:
         flags = escape("; ".join(score.red_flags))
         lines.append(f'<p style="{_SMALL}color:{_RED};">Red flags: {flags}</p>')
     lines.append(
-        f'<p style="{_SMALL}color:{_GREY};">Stack {score.stack_match}/40 &middot; '
+        f'<p style="{_SMALL}color:{_GREY};">Stack {score.stack_match} &middot; '
         f"{escape(job.source)}</p></div>"
     )
     return "".join(lines)

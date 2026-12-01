@@ -211,3 +211,11 @@ def test_known_sender_without_postings_warns(caplog: pytest.LogCaptureFixture) -
     with caplog.at_level(logging.WARNING):
         assert parse_email(make_email("donotreply@jobalert.indeed.com", "Hello\n")) == []
     assert caplog.records
+
+
+def test_postings_are_dated_by_the_alert() -> None:
+    assert {job.posted for job in load("linkedin_1.eml")} == {"2026-11-25"}
+    assert {job.posted for job in parse_email(make_email("jobalerts-noreply@linkedin.com", LI_BODY))} == {None}
+
+
+LI_BODY = "Dev\nAcme\nToronto\nView job: https://www.linkedin.com/comm/jobs/view/1/\n"

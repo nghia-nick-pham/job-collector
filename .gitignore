@@ -43,4 +43,4 @@ Thumbs.db
 doc/build_guide.md
 
 #data
-data/jobs.db
+data/*

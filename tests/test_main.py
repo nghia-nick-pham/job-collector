@@ -287,3 +287,26 @@ def test_bad_xray_config_stops_before_any_work(
     monkeypatch.setattr(app.mailbox, "fetch_unread", boom)
     with pytest.raises(ValueError, match="xray.results"):
         app.main([], root)
+
+
+def test_rescore_needs_preview(root: Path) -> None:
+    with pytest.raises(SystemExit):
+        app.main(["--rescore", "3"], root)
+
+
+def test_rescore_scores_cached_jobs_again_and_previews_them(
+    root: Path, sent: list[Digest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert app.main([], root) == 0  # score and email everything
+    prompts: list[str] = []
+
+    def recording(prompt: str, *args: Any) -> dict[str, Any]:
+        prompts.append(prompt)
+        return fake_claude(prompt, *args)
+
+    monkeypatch.setattr(app.scorer, "run_claude", recording)
+    assert app.main(["--preview", "--limit", "0", "--rescore", "2"], root) == 0
+    assert len(prompts) == 1 and prompts[0].count('"job_id"') == 2
+    preview = (root / "digest.html").read_text(encoding="utf-8")
+    assert "2 of 2 jobs scored" in preview
+    assert len(sent) == 1

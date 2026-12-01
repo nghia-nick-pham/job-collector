@@ -4,6 +4,7 @@ import html
 import json
 import logging
 import re
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -23,6 +24,8 @@ _NO_RESULTS = "hasn't returned any results"
 _MAX_WORDS = 32  # Google ignores words past about this many
 _SEPARATOR = re.compile(r"\s+[|@–—-]\s+")  # "|", "@", en/em dash, hyphen
 _APPLICATION_FOR = re.compile(r"^job application for\s+(.+?)(?:\s+at\s+.+)?$", re.IGNORECASE)
+_AGO = re.compile(r"^(\d+)\s+(minute|hour|day|week|month)s?\s+ago$", re.IGNORECASE)
+_DAYS_PER = {"minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30}
 _SITE_WORDS = re.compile(
     r"\b(?:careers|jobs at|smartrecruiters|workday|myworkdayjobs|lever|greenhouse|ashby)\b",
     re.IGNORECASE,
@@ -118,7 +121,22 @@ def _parse(hit: Any) -> Job | None:
         url=link.canonical_url,
         external_id=link.external_id,
         description=_clean(str(hit.get("snippet") or "")),
+        posted=posted_date(str(hit.get("date") or ""), date.today()),
     )
+
+
+def posted_date(text: str, today: date) -> str | None:
+    """Turn Google's "3 days ago" or "Nov 25, 2026" into an ISO date, if possible."""
+    text = " ".join(text.split())
+    if match := _AGO.match(text):
+        days = int(match[1]) * _DAYS_PER[match[2].lower()]
+        return (today - timedelta(days=days)).isoformat()
+    for layout in ("%b %d, %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(text, layout).date().isoformat()
+        except ValueError:
+            pass
+    return None
 
 
 def _company_name(slug: str) -> str:

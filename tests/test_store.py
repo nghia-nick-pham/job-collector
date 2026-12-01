@@ -1,4 +1,6 @@
+import sqlite3
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 from jobcollector.models import Job
@@ -7,6 +9,7 @@ from jobcollector.store import open_store
 
 JOB = Job("indeed", "Data Engineer", "Acme", "Toronto, ON", "https://x/1", "1")
 NO_ID = replace(JOB, external_id=None, url="https://x/redirect")
+TODAY = datetime.now(timezone.utc).date().isoformat()  # SQLite's CURRENT_TIMESTAMP is UTC
 
 
 def add(path: Path, *jobs: Job, dry_run: bool = False) -> list[Job]:
@@ -80,7 +83,7 @@ def test_scores_are_cached_by_job_id_and_survive_reopening(tmp_path: Path) -> No
         assert [job.job_id for job in store.unscored()] == [2, 1]
         store.save_scores([score], "haiku")
     with open_store(db) as store:
-        assert store.unscored() == [replace(second, job_id=2)]
+        assert store.unscored() == [replace(second, job_id=2, posted=TODAY)]
         assert store.scores() == {1: score}
 
 
@@ -101,8 +104,47 @@ def test_unemailed_returns_scored_jobs_until_marked(tmp_path: Path) -> None:
     score = JobScore(job_id=1, score=80, stack_match=30, reasons=[], red_flags=[])
     with open_store(db) as store:
         store.save_scores([score], "haiku")
-        assert store.unemailed() == [(replace(JOB, job_id=1), score)]
+        assert store.unemailed() == [(replace(JOB, job_id=1, posted=TODAY), score)]
         store.mark_emailed([1])
         store.mark_emailed([1])
     with open_store(db) as store:
         assert store.unemailed() == []
+
+
+def test_posted_date_is_kept_or_falls_back_to_first_seen(tmp_path: Path) -> None:
+    db = tmp_path / "j.db"
+    dated = replace(JOB, external_id="2", posted="2026-11-20")
+    add(db, JOB, dated)
+    with open_store(db) as store:
+        assert [job.posted for job in store.unscored()] == ["2026-11-20", TODAY]
+
+
+def test_old_database_gains_posted_column(tmp_path: Path) -> None:
+    db = tmp_path / "j.db"
+    old = sqlite3.connect(db)
+    old.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT,"
+        " fingerprint TEXT, title TEXT NOT NULL, company TEXT NOT NULL,"
+        " location TEXT NOT NULL, url TEXT NOT NULL, description TEXT NOT NULL,"
+        " first_seen TEXT NOT NULL DEFAULT '2026-11-01 08:00:00', UNIQUE (source, external_id))"
+    )
+    old.execute(
+        "INSERT INTO jobs (source, external_id, title, company, location, url, description)"
+        " VALUES ('indeed', '1', 'T', 'C', 'L', 'u', '')"
+    )
+    old.commit()
+    old.close()
+    with open_store(db) as store:
+        assert [job.posted for job in store.unscored()] == ["2026-11-01"]
+    assert add(db, replace(JOB, external_id="2", posted="2026-11-30"))
+
+
+def test_scored_jobs_returns_newest_scored_first(tmp_path: Path) -> None:
+    db = tmp_path / "j.db"
+    add(db, *(replace(JOB, external_id=str(i)) for i in range(1, 5)))
+    scores = [
+        JobScore(job_id=i, score=50, stack_match=10, reasons=[], red_flags=[]) for i in (1, 2, 3)
+    ]
+    with open_store(db) as store:
+        store.save_scores(scores, "haiku")
+        assert [job.job_id for job in store.scored_jobs(2)] == [3, 2]
