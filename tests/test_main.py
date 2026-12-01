@@ -231,3 +231,59 @@ def test_unreadable_alert_is_a_source_problem(
     monkeypatch.setattr(app.mailbox, "fetch_unread", lambda *a: mail)
     assert app.main([], root) == 1
     assert "Indeed: 0 postings; 1 unread alerts, 1 with no readable postings" in sent[0].html
+
+
+XRAY_JOB = Job("xray", "Software Engineer", "Acme", "", "https://x/1", "lever:acme:1")
+
+
+@pytest.fixture
+def with_xray(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Configure the X-ray source; return the queries passed to it."""
+    with (root / "config.yaml").open("a") as config:
+        config.write("xray: {query: 'site:jobs.lever.co x', results: 20}\n")
+    with (root / ".env").open("a") as env:
+        env.write("SERPAPI_API_KEY=s\n")
+    queries: list[Any] = []
+
+    def collect(key: str, query: Any) -> tuple[list[Job], int]:
+        queries.append(query)
+        return [XRAY_JOB], 2
+
+    monkeypatch.setattr(app.xray, "collect", collect)
+    return queries
+
+
+def test_xray_source_is_collected_and_reported(
+    with_xray: list[Any], root: Path, sent: list[Digest]
+) -> None:
+    assert app.main([], root) == 0
+    assert [(q.q, q.num) for q in with_xray] == [("site:jobs.lever.co x", 20)]
+    assert "https://x/1" in sent[0].html and "https://a/1" in sent[0].html
+    assert "Google X-ray: 1 postings; 2 results were not ATS postings" in sent[0].html
+
+
+def test_xray_not_configured_is_not_run(
+    root: Path, sent: list[Digest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.xray, "collect", boom)
+    assert app.main([], root) == 0
+    assert "Google X-ray" not in sent[0].html
+
+
+def test_failed_xray_does_not_stop_the_others(
+    with_xray: list[Any], root: Path, sent: list[Digest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.xray, "collect", boom)
+    assert app.main([], root) == 1
+    assert "https://a/1" in sent[0].html  # Adzuna still ran
+    assert "Google X-ray: 0 postings; OSError: down" in sent[0].html
+
+
+def test_bad_xray_config_stops_before_any_work(
+    root: Path, marked: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (root / "config.yaml").open("a") as config:
+        config.write("xray: {query: x, results: 0}\n")
+    monkeypatch.setattr(app.mailbox, "fetch_unread", boom)
+    with pytest.raises(ValueError, match="xray.results"):
+        app.main([], root)

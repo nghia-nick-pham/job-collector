@@ -2,6 +2,7 @@
 keywords:
   - software engineer
   - data engineer
+  - java developer
 exclusions: []      # TODO: titles, companies or terms to drop
 locations:
   - Canada
@@ -10,6 +11,11 @@ adzuna:
   max_pages: 1      # 50 results per page, for each keyword and location
 email:
   max_age_days: 14  # ignore older unread alerts
+xray:               # one Google X-ray search per run, through SerpApi
+  recency: qdr:w    # Google tbs; a tbs= in a pasted URL overrides it
+  results: 20       # top N results, 10 per SerpApi search; stops early when Google has fewer
+  # A raw query string, or a Google search URL pasted from the browser.
+  query: 'https://www.google.com/search?q=(site:myworkdayjobs.com+OR+site:jobs.smartrecruiters.com)+(%22Software+Engineer%22+OR+%22Data+Engineer%22)+(%22Java%22+OR+%22Spring+Boot%22+OR+%22Angular%22+OR+%22AWS%22+OR+%22PYTHON%22)+(%22Toronto%22+OR+%22Vaughan%22+OR+%22Ontario%22+OR+%22Canada%22)&tbs=qdr:w'
 rubric: |           # parts add up to 100
   - Stack match: 40
   - Seniority fit: 20
@@ -18,10 +24,10 @@ rubric: |           # parts add up to 100
   - Compensation: 10
 model: haiku        # passed to claude -p --model
 # Filters match whole words (plural "s" allowed); a missing or empty list filters nothing.
-include_any: [data engineer, software engineer, analytics engineer, python, java, dbt]  # title or description
+include_any: [data engineer, software engineer, analytics engineer, python, java, AWS, cloud, developer, linux]  # title or description
 exclude_title_any: [director, principal, intern]      # title only: "reports to the director" is fine
-exclude_any: [us citizen, security clearance]         # title or description
-locations_ok: [canada, remote, toronto, ontario]
+exclude_any: [citizen, security clearance]         # title or description
+locations_ok: [canada, toronto, vaughan, ontario]
 digest:             # lowest score in each tier; below "maybe" is listed in brief
   strong: 80
   good: 60

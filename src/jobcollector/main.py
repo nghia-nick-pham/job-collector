@@ -12,10 +12,12 @@ from typing import Any
 from jobcollector import digest, filters, mailbox, scorer
 from jobcollector.models import Job, ScoringHealth, SourceHealth
 from jobcollector.settings import load_config, load_env
-from jobcollector.sources import adzuna, email_alerts
+from jobcollector.sources import adzuna, email_alerts, xray, xray_config
 from jobcollector.store import Store, open_store
 
 logger = logging.getLogger(__name__)
+
+_XRAY = "Google X-ray"
 
 
 @dataclass
@@ -35,6 +37,7 @@ def main(argv: Sequence[str] | None = None, root: Path = Path(".")) -> int:
     rules = filters.Rules.from_config(config)
     settings = scorer.Settings.from_config(config)
     digest_settings = digest.Settings.from_config(config)
+    xray_config.load_query(config)
     profile = (root / "profile.md").read_text(encoding="utf-8")
 
     collected = _collect(env, config)
@@ -119,7 +122,12 @@ def _send(env: Mapping[str, str], store: Store, message: digest.Digest) -> bool:
 
 def _collect(env: Mapping[str, str], config: Mapping[str, Any]) -> Collected:
     collected = Collected()
-    for name, source in (("Email alerts", _collect_emails), ("Adzuna", _collect_adzuna)):
+    sources = (
+        ("Email alerts", _collect_emails),
+        ("Adzuna", _collect_adzuna),
+        (_XRAY, _collect_xray),
+    )
+    for name, source in sources:
         try:
             source(env, config, collected)
         except Exception as error:  # a failing source must not abort the others
@@ -182,6 +190,18 @@ def _collect_adzuna(
     collected.jobs.extend(jobs)
     detail = f"{failed} queries failed" if failed else ""
     collected.sources.append(SourceHealth("Adzuna", len(jobs), not failed, detail))
+
+
+def _collect_xray(
+    env: Mapping[str, str], config: Mapping[str, Any], collected: Collected
+) -> None:
+    query = xray_config.load_query(config)
+    if query is None:  # not configured
+        return
+    jobs, skipped = xray.collect(env["SERPAPI_API_KEY"], query)
+    collected.jobs.extend(jobs)
+    detail = f"{skipped} results were not ATS postings" if skipped else ""
+    collected.sources.append(SourceHealth(_XRAY, len(jobs), True, detail))
 
 
 def _mark_read(env: Mapping[str, str], collected: Collected) -> None:
