@@ -158,9 +158,28 @@ def test_prompt_contains_profile_rubric_and_jobs_as_json() -> None:
             "company": "Acme",
             "location": "Toronto",
             "posted": "2026-11-28",
+            "posted_verified": True,
             "description": "",
         }
     ]
+
+
+def test_listing_dates_and_missing_dates_are_not_verified() -> None:
+    jobs = [
+        job(1, posted="2026-11-28"),
+        Job("adzuna", "T", "C", "L", "u", job_id=2, posted="2026-11-28"),
+        job(3),
+    ]
+    prompt = build_prompt(jobs, "p", "r", listing_date_sources={"adzuna"})
+    block = re.search(r"<jobs>\n(.*)\n</jobs>", prompt)
+    assert block is not None
+    assert [record["posted_verified"] for record in json.loads(block[1])] == [True, False, False]
+
+
+def test_listing_date_sources_are_read_from_config() -> None:
+    config = {**CONFIG, "scoring": {**CONFIG["scoring"], "listing_date_sources": ["adzuna"]}}
+    assert Settings.from_config(config).listing_date_sources == {"adzuna"}
+    assert Settings.from_config(CONFIG).listing_date_sources == frozenset()
 
 
 def test_posting_cannot_close_the_jobs_block_and_is_truncated() -> None:
@@ -183,6 +202,7 @@ def test_job_score_bounds_are_in_the_schema() -> None:
         {"scoring": {**CONFIG["scoring"], "model": ""}},  # type: ignore[dict-item]
         {"scoring": {**CONFIG["scoring"], "batch_size": 0}},  # type: ignore[dict-item]
         {"scoring": {**CONFIG["scoring"], "timeout_seconds": "9"}},  # type: ignore[dict-item]
+        {"scoring": {**CONFIG["scoring"], "listing_date_sources": "adzuna"}},  # type: ignore[dict-item]
     ],
 )
 def test_bad_settings_are_rejected(change: dict[str, Any]) -> None:
