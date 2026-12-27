@@ -2,9 +2,11 @@
 
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from jobcollector.models import Job
 from jobcollector.scorer import JobScore
@@ -46,6 +48,21 @@ _JOB_COLUMNS = (
     "source, title, company, location, url, external_id, description, id,"
     " COALESCE(posted, date(first_seen))"
 )
+
+
+@dataclass(frozen=True)
+class Retention:
+    keep_days: int = 180
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, Any]) -> "Retention":
+        """Read the settings; raise ValueError if one is invalid."""
+        options = config.get("retention") or {}
+        retention = cls(**{k: options[k] for k in cls.__dataclass_fields__ if k in options})
+        # Shorter than the sources' look-back would let a posting come back as new.
+        if type(retention.keep_days) is not int or retention.keep_days < 30:
+            raise ValueError("config.yaml: retention.keep_days must be a whole number >= 30")
+        return retention
 
 
 class Store:
@@ -132,6 +149,24 @@ class Store:
                 "INSERT OR IGNORE INTO emailed (job_id) VALUES (?)",
                 [(job_id,) for job_id in job_ids],
             )
+
+    def prune(self, retention: Retention) -> int:
+        """Delete postings first seen more than keep_days ago; return how many.
+
+        Keeps the file small enough to store in git. A deleted posting seen
+        again is treated as new.
+        """
+        cutoff = f"-{retention.keep_days} days"
+        old = "SELECT id FROM jobs WHERE first_seen < datetime('now', ?)"
+        with self._db:
+            self._db.execute(f"DELETE FROM scores WHERE job_id IN ({old})", (cutoff,))
+            self._db.execute(f"DELETE FROM emailed WHERE job_id IN ({old})", (cutoff,))
+            deleted = self._db.execute(
+                "DELETE FROM jobs WHERE first_seen < datetime('now', ?)", (cutoff,)
+            ).rowcount
+        if deleted:
+            self._db.execute("VACUUM")  # give the freed pages back, shrinking the file
+        return deleted
 
     def _add(self, job: Job) -> bool:
         fingerprint = _fingerprint(job)

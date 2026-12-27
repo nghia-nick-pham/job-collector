@@ -3,9 +3,11 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from jobcollector.models import Job
 from jobcollector.scorer import JobScore
-from jobcollector.store import open_store
+from jobcollector.store import Retention, open_store
 
 JOB = Job("indeed", "Data Engineer", "Acme", "Toronto, ON", "https://x/1", "1")
 NO_ID = replace(JOB, external_id=None, url="https://x/redirect")
@@ -148,3 +150,49 @@ def test_scored_jobs_returns_newest_scored_first(tmp_path: Path) -> None:
     with open_store(db) as store:
         store.save_scores(scores, "haiku")
         assert [job.job_id for job in store.scored_jobs(2)] == [3, 2]
+
+
+def _age(db: Path, days: int) -> None:
+    """Make every saved job look first seen `days` ago."""
+    connection = sqlite3.connect(db)
+    with connection:
+        connection.execute("UPDATE jobs SET first_seen = datetime('now', ?)", (f"-{days} days",))
+    connection.close()
+
+
+def test_prune_deletes_old_jobs_with_their_scores_and_emailed_rows(tmp_path: Path) -> None:
+    db = tmp_path / "j.db"
+    add(db, JOB)
+    with open_store(db) as store:
+        job_id = store.unscored()[0].job_id
+        assert job_id is not None
+        score = JobScore(job_id=job_id, score=70, stack_match=3, reasons=[], red_flags=[])
+        store.save_scores([score], "haiku")
+        store.mark_emailed([job_id])
+    _age(db, 181)
+    recent = replace(JOB, external_id="2", title="Other")
+    with open_store(db) as store:
+        store.add_new([recent])
+        assert store.prune(Retention(keep_days=180)) == 1
+        assert [job.external_id for job in store.unscored()] == ["2"]
+        assert store.scores() == {}
+        assert store.unemailed() == []
+    # Gone from dedupe too: seen again, it is new.
+    assert add(db, JOB) == [JOB]
+
+
+def test_prune_keeps_jobs_inside_the_window(tmp_path: Path) -> None:
+    db = tmp_path / "j.db"
+    add(db, JOB)
+    _age(db, 179)
+    with open_store(db) as store:
+        assert store.prune(Retention(keep_days=180)) == 0
+    assert add(db, JOB) == []
+
+
+def test_retention_defaults_and_validates() -> None:
+    assert Retention.from_config({}).keep_days == 180
+    assert Retention.from_config({"retention": {"keep_days": 90}}).keep_days == 90
+    for bad in (29, "180", 90.0):
+        with pytest.raises(ValueError):
+            Retention.from_config({"retention": {"keep_days": bad}})

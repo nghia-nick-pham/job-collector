@@ -14,7 +14,7 @@ from jobcollector.models import Job, ScoringHealth, SourceHealth
 from jobcollector.scorer import JobScore
 from jobcollector.settings import load_config, load_env
 from jobcollector.sources import adzuna, email_alerts, xray, xray_config
-from jobcollector.store import Store, open_store
+from jobcollector.store import Retention, Store, open_store
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,7 @@ def main(argv: Sequence[str] | None = None, root: Path = Path(".")) -> int:
     rules = filters.Rules.from_config(config)
     settings = scorer.Settings.from_config(config)
     digest_settings = digest.Settings.from_config(config)
+    retention = Retention.from_config(config)
     xray_config.load_query(config)
     profile = (root / "profile.md").read_text(encoding="utf-8")
 
@@ -45,6 +46,9 @@ def main(argv: Sequence[str] | None = None, root: Path = Path(".")) -> int:
     scoring: ScoringHealth | None = None
     delivered = True
     with open_store(root / "data" / "jobs.db", dry_run=args.dry_run) as store:
+        # Before dedupe, so a posting is not matched and then deleted.
+        if not args.dry_run and (pruned := store.prune(retention)):
+            print(f"Deleted {pruned} postings older than {retention.keep_days} days")
         new = store.add_new(collected.jobs)
         if not args.dry_run:
             _mark_read(env, collected)

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # to commit data/jobs.db
+  contents: write # to push data/jobs.db to the state branch
 
 # Two runs at once would both change the database.
 concurrency:
@@ -87,6 +87,28 @@ jobs:
           fi
           echo "Claude Code replied OK."
 
+      # The database lives on the orphan branch "state" as a single commit that
+      # each run replaces, so git history does not grow with every run.
+      - name: Restore the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          status=0
+          git ls-remote --exit-code --heads origin state > /dev/null || status=$?
+          if [ "$status" -eq 2 ]; then
+            # Starting empty would score and email every posting again.
+            echo "::error::Branch 'state' with jobs.db does not exist; seed it once as CLAUDE.md describes."
+            exit 1
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          git fetch --quiet --depth=1 origin state
+          mkdir -p data
+          git show FETCH_HEAD:jobs.db > data/jobs.db
+          cp data/jobs.db data/jobs.db.orig
+          echo "Restored jobs.db ($(stat -c %s data/jobs.db) bytes)."
+
       - name: Run the pipeline
         id: pipeline
         timeout-minutes: 55
@@ -101,11 +123,10 @@ jobs:
 
       # Also after a failed run: it may already have marked alerts as read and
       # sent the digest, and only the database remembers that.
-      - name: Commit the database if it changed
+      - name: Save the database if it changed
         if: always() && steps.pipeline.outcome != 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.ref_name }}
         run: |
           if [ ! -f data/jobs.db ]; then
             echo "No database to commit."
@@ -118,14 +139,27 @@ jobs:
           if result != "ok":
               sys.exit("::error::data/jobs.db is damaged; not committing it.")
           EOF
-          git add data/jobs.db
-          if git diff --cached --quiet; then
+          # GitHub rejects files over 100 MB; retention.keep_days in config.yaml bounds the size.
+          size=$(stat -c %s data/jobs.db)
+          if [ "$size" -gt $((90 * 1024 * 1024)) ]; then
+            echo "::error::data/jobs.db is $size bytes, too close to GitHub's 100 MB limit; lower retention.keep_days."
+            exit 1
+          elif [ "$size" -gt $((40 * 1024 * 1024)) ]; then
+            echo "::warning::data/jobs.db is $size bytes; consider lowering retention.keep_days."
+          fi
+          if cmp -s data/jobs.db data/jobs.db.orig; then
             echo "Database unchanged."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --quiet -m "Update jobs.db"
+          origin=$(git remote get-url origin)
           gh auth setup-git
-          git pull --quiet --rebase origin "$BRANCH"
-          git push --quiet origin "HEAD:refs/heads/$BRANCH"
+          cp data/jobs.db "$RUNNER_TEMP/jobs.db"
+          cd "$(mktemp -d)"
+          git init --quiet
+          mv "$RUNNER_TEMP/jobs.db" .
+          git add jobs.db
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Update jobs.db"
+          # One parentless commit replaces the last, so no old copies pile up.
+          git push --quiet --force "$origin" HEAD:refs/heads/state

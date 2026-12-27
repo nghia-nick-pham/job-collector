@@ -1,3 +1,4 @@
+import sqlite3
 import re
 from pathlib import Path
 from typing import Any
@@ -310,3 +311,33 @@ def test_rescore_scores_cached_jobs_again_and_previews_them(
     preview = (root / "digest.html").read_text(encoding="utf-8")
     assert "2 of 2 jobs scored" in preview
     assert len(sent) == 1
+
+
+def _age_all(root: Path, days: int) -> None:
+    connection = sqlite3.connect(root / "data" / "jobs.db")
+    with connection:
+        connection.execute("UPDATE jobs SET first_seen = datetime('now', ?)", (f"-{days} days",))
+    connection.close()
+
+
+def _count(root: Path) -> int:
+    connection = sqlite3.connect(root / "data" / "jobs.db")
+    try:
+        return connection.execute("SELECT count(*) FROM jobs").fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_run_prunes_old_postings_but_dry_run_does_not(
+    root: Path, sent: list[Digest], capsys: pytest.CaptureFixture[str]
+) -> None:
+    app.main([], root)
+    saved = _count(root)
+    assert saved > 0
+    _age_all(root, 181)
+    app.main(["--dry-run"], root)
+    assert _count(root) == saved
+    app.main([], root)
+    # The old rows are gone; this run's postings are saved again as new.
+    assert "Deleted " in capsys.readouterr().out
+    assert _count(root) == saved

@@ -31,6 +31,8 @@ digest:             # lowest score in each tier; below "maybe" is listed in brie
   good: 60
   maybe: 40
   max_jobs: 50      # per email, so Gmail does not cut it off; the rest go in the next one
+retention:
+  keep_days: 180    # delete postings first seen longer ago, so jobs.db stays small
 scoring:
   model: haiku
   batch_size: 10
