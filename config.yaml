@@ -19,7 +19,7 @@ xray:               # one Google X-ray search per run, through SerpApi
 rubric: |           # parts add up to 100
   - Stack match: 50
   - location fit: 20
-  - Posting recency (verified date; <=3 days: 30, <=7 days: 15, <=14 days: 10, older or unknown: 0): 30
+  - Posting recency: 30. If posted is a date but posted_verified is false (only a listing date, shown as "New"): 15. Otherwise <=3 days: 30, <=7 days: 15, <=14 days: 10, older or unknown: 0
 model: haiku        # passed to claude -p --model
 # Filters match whole words (plural "s" allowed); a missing or empty list filters nothing.
 include_any: [data engineer, software engineer, python, java, AWS, cloud, developer, linux]  # title or description
@@ -37,3 +37,4 @@ scoring:
   model: haiku
   batch_size: 10
   timeout_seconds: 120
+  listing_date_sources: [adzuna]  # their date is when the site listed the job, not when it was posted
